@@ -66,6 +66,12 @@ CLOUD_SHELL_ICON_SELECTORS = [
     '[data-test-id="cloud-shell-button"]',
     '.cloud-shell-icon',
 ]
+CONTINUE_BUTTON_SELECTORS = [
+    '[role="dialog"] button:has-text("Continue")',
+    '[role="dialog"] button:has-text("继续")',
+    'button:has-text("Continue")',
+    'button:has-text("继续")',
+]
 VERIFY_BUTTON_SELECTORS = [
     'button:has-text("Verify")',
     'button:has-text("验证")',
@@ -395,6 +401,32 @@ def click_first(page, selectors, timeout=5000) -> bool:
     return False
 
 
+def click_dialog_button(page, labels=("Continue", "继续")) -> bool:
+    candidates = []
+    for label in labels:
+        candidates.append(lambda f, l=label: f.get_by_role("button", name=l, exact=True))
+        candidates.append(lambda f, l=label: f.locator(f'[role="dialog"] button:has-text("{l}")'))
+        candidates.append(lambda f, l=label: f.locator(f'[role="dialog"] [role="button"]:has-text("{l}")'))
+        candidates.append(lambda f, l=label: f.locator(f'button:has-text("{l}")'))
+        candidates.append(lambda f, l=label: f.locator(f'[role="button"]:has-text("{l}")'))
+    for p in page.context.pages:
+        for frame in p.frames:
+            for make in candidates:
+                try:
+                    loc = make(frame)
+                    if loc.count() and loc.first.is_visible():
+                        loc.first.click(timeout=3000)
+                        print(f"[*] 已点击 {labels[0]}（页面：{p.url}）")
+                        return True
+                except Exception:
+                    continue
+    return False
+
+
+def click_continue(page) -> bool:
+    return click_dialog_button(page, ("Continue", "继续"))
+
+
 def load_state() -> dict:
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -480,20 +512,36 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         if not click_first(page, CLOUD_SHELL_ICON_SELECTORS, timeout=8000):
             print("[!] 没自动点到 Cloud Shell 图标。请手动点右上角 [>_]，然后按 Enter ...")
             input(">>> 已手动打开 Cloud Shell 后按 Enter：")
-        time.sleep(5)
+        time.sleep(3)
+
+        print("[*] 点击 Cloud Shell 弹窗的 Continue ...")
+        continue_clicked = False
+        for i in range(20):
+            if click_continue(page):
+                continue_clicked = True
+                break
+            if i == 0:
+                print(f"[!] 首轮没找到 Continue，当前页：{page.url}")
+                try:
+                    print(f"    页面文本：{page.inner_text('body', timeout=1500)[:300]}")
+                except Exception:
+                    pass
+            time.sleep(1)
+        if not continue_clicked:
+            print("[!] 20 秒内没自动点到 Continue，若弹窗已出现请手动点；脚本继续等 Verify ...")
+        time.sleep(3)
 
         # 3. 点 Verify
-        print("[*] 等待 Verify your account 提示框 ...")
+        print("[*] 等待 Verify your account 提示框（最多 5 秒）...")
         verify_clicked = False
-        for _ in range(15):
-            if click_first(page, VERIFY_BUTTON_SELECTORS, timeout=2000):
+        for i in range(5):
+            if click_dialog_button(page, ("Verify", "验证")):
                 verify_clicked = True
                 break
             time.sleep(1)
         if not verify_clicked:
-            print("[!] 没自动点到 Verify。若已出现请手动点，然后按 Enter ...")
-            input(">>> 已点 Verify 后按 Enter：")
-        time.sleep(3)
+            print("[!] 5 秒内没自动点到 Verify，若弹窗已出现请手动点；脚本继续等待挑战 ...")
+        time.sleep(2)
 
         # 4. 识别挑战，暂停人工
         challenge = detect_challenge(page)
@@ -542,6 +590,7 @@ def main():
     ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
+    ap.add_argument("--auto-next", action="store_true", help="处理完一个账号后不暂停，自动继续下一个")
     args = ap.parse_args()
 
     # 没传 --api-key 时，自动读同目录 api_key.txt
@@ -634,6 +683,9 @@ def main():
             }
             save_state(state)
             if i < len(accounts) - 1:
+                if not args.auto_next:
+                    print(f"[*] 账号 [{name}] 处理完成，浏览器已关闭。确认无误后按 Enter 再打开下一个窗口；关闭程序即可停止。")
+                    input(">>> 继续下一个账号：")
                 print(f"[*] 间隔 {args.delay}s ...")
                 time.sleep(args.delay)
 
