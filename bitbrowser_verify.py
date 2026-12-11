@@ -589,7 +589,7 @@ def main():
     ap.add_argument("--profile-name", help="按窗口名称模糊查 id（仅单个）")
     ap.add_argument("--api", default="http://127.0.0.1:54345", help="比特本地 API 地址")
     ap.add_argument("--api-key", default="", help="比特 Local API 的 x-api-key Token（开了鉴权必填）")
-    ap.add_argument("--delay", type=int, default=30, help="账号间隔秒数")
+    ap.add_argument("--delay", type=int, default=0, help="账号间隔秒数，默认 0 表示完成一个立刻开下一个")
     ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
@@ -686,8 +686,11 @@ def main():
             }
             save_state(state)
             if i < len(accounts) - 1:
-                print(f"[*] 账号 [{name}] 处理完成，继续下一个账号，间隔 {args.delay}s ...")
-                time.sleep(args.delay)
+                if args.delay > 0:
+                    print(f"[*] 账号 [{name}] 处理完成，{args.delay}s 后继续下一个账号 ...")
+                    time.sleep(args.delay)
+                else:
+                    print(f"[*] 账号 [{name}] 处理完成，立即继续下一个账号 ...")
 
     print("\n完成，状态见 verify_state.json")
 

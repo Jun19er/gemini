@@ -1,14 +1,14 @@
 {
   "accounts": {
     "acc02": {
-      "status": "create_failed",
-      "browser_id": "",
-      "updated_at": "2026-12-11 17:10:34"
+      "status": "success",
+      "browser_id": "de66cf4c498d44dab2798a8e786dd85a",
+      "updated_at": "2026-12-11 21:31:08"
     },
     "acc03": {
-      "status": "create_failed",
-      "browser_id": "",
-      "updated_at": "2026-12-11 17:10:34"
+      "status": "success",
+      "browser_id": "ef142389f4d54b1ea62960dc51f640d0",
+      "updated_at": "2026-12-11 21:34:14"
     },
     "acc04": {
       "status": "create_failed",

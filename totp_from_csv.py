@@ -11,7 +11,7 @@ CSV_PATH = Path(__file__).with_name("accounts_bitbrowser.csv")
 
 
 def totp(secret: str, counter: int) -> str:
-    secret = secret.strip().upper()
+    secret = secret.strip().upper().replace(" ", "").replace("-", "")
     secret += "=" * ((-len(secret)) % 8)
     key = base64.b32decode(secret)
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
