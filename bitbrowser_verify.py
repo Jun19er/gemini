@@ -359,11 +359,22 @@ def detect_challenge(page) -> str:
 
 
 def check_success(page) -> bool:
+    url = page.url.lower()
+    if "cloudshell=true" in url:
+        return True
     try:
         body_text = page.inner_text("body", timeout=2000).lower()
     except PWTimeout:
-        return False
-    return any(m.lower() in body_text for m in SUCCESS_MARKERS)
+        body_text = ""
+    if any(m.lower() in body_text for m in SUCCESS_MARKERS):
+        return True
+    for sel in ('[aria-label*="Cloud Shell"]', '.cloud-shell-frame', 'iframe[src*="shell"]'):
+        try:
+            if page.locator(sel).count():
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def goto_safe(page, url: str, retries: int = 3) -> bool:
@@ -439,9 +450,6 @@ def save_state(state: dict):
 
 def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
                     email: str = "", password: str = "", tfa_secret: str = "") -> str:
-    # 先关掉可能还开着的实例，避免复用旧窗口/旧标签
-    bb.close(browser_id)
-    time.sleep(2)
     ws = bb.open(browser_id)
     context = None
     try:
@@ -555,7 +563,7 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         }
         print(f"[*] 挑战类型：{challenge}")
         print(f"    {hints.get(challenge, '')}")
-        print("[*] 浏览器保持打开，请人工完成。每 3 秒轮询成功信号（最长 10 分钟）...")
+        print("[*] 浏览器保持打开。检测到 Cloud Shell 打开（cloudshell=true）即视为完成，每 3 秒轮询（最长 10 分钟）...")
 
         deadline = time.time() + 600
         success = False
@@ -571,12 +579,7 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         print(f"[TIMEOUT] 账号 [{name}] 10 分钟内未检测到成功信号。")
         return "pending"
     finally:
-        try:
-            if context is not None:
-                context.close()
-        except Exception:
-            pass
-        bb.close(browser_id)
+        print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。")
 
 
 def main():
@@ -590,7 +593,7 @@ def main():
     ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
-    ap.add_argument("--auto-next", action="store_true", help="处理完一个账号后不暂停，自动继续下一个")
+    ap.add_argument("--auto-next", action="store_true", help="兼容旧命令用，现在默认就是自动继续下一个账号")
     args = ap.parse_args()
 
     # 没传 --api-key 时，自动读同目录 api_key.txt
@@ -683,10 +686,7 @@ def main():
             }
             save_state(state)
             if i < len(accounts) - 1:
-                if not args.auto_next:
-                    print(f"[*] 账号 [{name}] 处理完成，浏览器已关闭。确认无误后按 Enter 再打开下一个窗口；关闭程序即可停止。")
-                    input(">>> 继续下一个账号：")
-                print(f"[*] 间隔 {args.delay}s ...")
+                print(f"[*] 账号 [{name}] 处理完成，继续下一个账号，间隔 {args.delay}s ...")
                 time.sleep(args.delay)
 
     print("\n完成，状态见 verify_state.json")
