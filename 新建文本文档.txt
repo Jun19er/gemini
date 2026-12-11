@@ -1,0 +1,1 @@
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --delay 60

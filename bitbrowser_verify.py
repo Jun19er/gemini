@@ -593,7 +593,7 @@ def main():
     ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
-    ap.add_argument("--auto-next", action="store_true", help="兼容旧命令用，现在默认就是自动继续下一个账号")
+    ap.add_argument("--auto-next", action="store_true", help="自动继续下一个账号，不等待按 Enter")
     args = ap.parse_args()
 
     # 没传 --api-key 时，自动读同目录 api_key.txt
@@ -686,11 +686,12 @@ def main():
             }
             save_state(state)
             if i < len(accounts) - 1:
+                if not args.auto_next:
+                    print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。按 Enter 再新建/打开下一个窗口；关闭程序即停止。")
+                    input(">>> 继续下一个账号：")
                 if args.delay > 0:
-                    print(f"[*] 账号 [{name}] 处理完成，{args.delay}s 后继续下一个账号 ...")
+                    print(f"[*] 间隔 {args.delay}s ...")
                     time.sleep(args.delay)
-                else:
-                    print(f"[*] 账号 [{name}] 处理完成，立即继续下一个账号 ...")
 
     print("\n完成，状态见 verify_state.json")
 
