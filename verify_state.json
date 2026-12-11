@@ -1,0 +1,49 @@
+{
+  "accounts": {
+    "acc02": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:34"
+    },
+    "acc03": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:34"
+    },
+    "acc04": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:35"
+    },
+    "acc05": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:35"
+    },
+    "acc06": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:35"
+    },
+    "acc07": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:36"
+    },
+    "acc08": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:36"
+    },
+    "acc09": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:36"
+    },
+    "acc10": {
+      "status": "create_failed",
+      "browser_id": "",
+      "updated_at": "2026-12-11 17:10:37"
+    }
+  }
+}
