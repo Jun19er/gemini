@@ -42,8 +42,40 @@ from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "verify_state.json"
+
+
+def remaining(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    return max(0.0, deadline - time.time())
+
+
+def wait_enter(prompt: str, timeout: float | None = None) -> bool:
+    if timeout is not None and timeout <= 0:
+        return False
+    print(prompt, end="", flush=True)
+    if msvcrt is None:
+        try:
+            input()
+            return True
+        except EOFError:
+            return False
+    end = time.time() + timeout if timeout is not None else None
+    while end is None or time.time() < end:
+        if msvcrt.kbhit():
+            if msvcrt.getwch() in ("\r", "\n"):
+                print()
+                return True
+        time.sleep(0.1)
+    print("\n[!] 等待 Enter 超时，自动继续。")
+    return False
 
 # 成功信号
 SUCCESS_MARKERS = [
@@ -193,7 +225,8 @@ def tfa_code(secret: str) -> str | None:
         return None
 
 
-def google_login(page, email: str, password: str, tfa_secret: str) -> bool:
+def google_login(page, email: str, password: str, tfa_secret: str,
+                 deadline: float | None = None) -> bool:
     """自动填邮箱、密码、TOTP 码登录。遇到滑块/设备确认/二次验证则停下等人工。"""
     if not email:
         return False
@@ -233,7 +266,7 @@ def google_login(page, email: str, password: str, tfa_secret: str) -> bool:
         except Exception as e:
             print(f"    读取 input 列表失败：{e}")
         print("    请手动登录后按 Enter ...")
-        input(">>> 登录完成后按 Enter：")
+        wait_enter(">>> 登录完成后按 Enter：", remaining(deadline))
         return True
 
     # 2. 密码页
@@ -248,17 +281,19 @@ def google_login(page, email: str, password: str, tfa_secret: str) -> bool:
 
     # 3. TOTP 验证码页（URL 含 challenge/totp；输入框常见：input[type=tel]、
     #    autocomplete=one-time-code、name=totpPin、id=totpPin；也可能是 6 个独立格子）
+    if not tfa_secret:
+        print("[*] 未配置 TFA，跳过 2FA 自动填码步骤。")
     TOTP_SEL = ('input[type="tel"], input[autocomplete="one-time-code"], '
                 'input[name="totpPin"], input#totpPin, input[inputmode="numeric"], '
                 'input[placeholder*="验证码"], input[placeholder*="code"]')
     # 先等 URL 进到 totp challenge 页
-    for _ in range(10):
+    for _ in range(10 if tfa_secret else 0):
         if "totp" in page.url:
             break
         time.sleep(1)
 
-    filled_totp = False
-    for _ in range(10):
+    filled_totp = not bool(tfa_secret)
+    for _ in range(10 if tfa_secret else 0):
         if visible(TOTP_SEL, 3000):
             code = tfa_code(tfa_secret)
             if code:
@@ -304,7 +339,7 @@ def google_login(page, email: str, password: str, tfa_secret: str) -> bool:
                     print(f"[!] 兜底填框异常：{e}")
         time.sleep(1)
 
-    if not filled_totp:
+    if tfa_secret and not filled_totp:
         print(f"[!] 未定位到 TOTP 输入框。URL：{page.url}")
         try:
             inputs = page.locator('input')
@@ -334,8 +369,9 @@ def google_login(page, email: str, password: str, tfa_secret: str) -> bool:
             print(f"    页面提示：{text[:300]}")
         except Exception:
             pass
-        print("    请在浏览器里手动完成登录，脚本会自动检测并继续（最多等 180 秒）...")
-        for _ in range(180):
+        wait_secs = min(180, int(remaining(deadline) or 180))
+        print(f"    请在浏览器里手动完成登录，脚本会自动检测并继续（最多等 {wait_secs} 秒）...")
+        for _ in range(wait_secs):
             if ("accounts.google.com" not in page.url
                     and "signin" not in page.url
                     and "challenge" not in page.url):
@@ -449,7 +485,8 @@ def save_state(state: dict):
 
 
 def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
-                    email: str = "", password: str = "", tfa_secret: str = "") -> str:
+                    email: str = "", password: str = "", tfa_secret: str = "",
+                    deadline: float | None = None) -> str:
     ws = bb.open(browser_id)
     context = None
     try:
@@ -486,10 +523,11 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         print(f"[*] 登录页 URL：{page.url}，标题：{page.title()}")
 
         # 2. 自动填邮箱/密码/TOTP，失败或遇滑块则停下等人工
-        google_login(page, email, password, tfa_secret)
+        google_login(page, email, password, tfa_secret, deadline=deadline)
 
         # 登录成功并等 Google 跳转稳定后，再访问控制台
-        for _ in range(180):
+        wait_secs = min(180, int(remaining(deadline) or 180))
+        for _ in range(wait_secs):
             url = page.url
             if ("accounts.google.com" not in url
                     and "signin" not in url
@@ -519,7 +557,7 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         print("[*] 正在唤起 Cloud Shell ...")
         if not click_first(page, CLOUD_SHELL_ICON_SELECTORS, timeout=8000):
             print("[!] 没自动点到 Cloud Shell 图标。请手动点右上角 [>_]，然后按 Enter ...")
-            input(">>> 已手动打开 Cloud Shell 后按 Enter：")
+            wait_enter(">>> 已手动打开 Cloud Shell 后按 Enter：", remaining(deadline))
         time.sleep(3)
 
         print("[*] 点击 Cloud Shell 弹窗的 Continue ...")
@@ -563,11 +601,13 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         }
         print(f"[*] 挑战类型：{challenge}")
         print(f"    {hints.get(challenge, '')}")
-        print("[*] 浏览器保持打开。检测到 Cloud Shell 打开（cloudshell=true）即视为完成，每 3 秒轮询（最长 10 分钟）...")
-
-        deadline = time.time() + 600
+        poll_deadline = time.time() + 600
+        if deadline is not None:
+            poll_deadline = min(poll_deadline, deadline)
+        wait_secs = max(0, int(poll_deadline - time.time()))
+        print(f"[*] 浏览器保持打开。检测到 Cloud Shell 打开即视为完成，每 3 秒轮询（最多 {wait_secs} 秒，超时自动进入下一个）...")
         success = False
-        while time.time() < deadline:
+        while time.time() < poll_deadline:
             if check_success(page):
                 success = True
                 break
@@ -576,7 +616,7 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         if success:
             print(f"[OK] 账号 [{name}] 验证成功！")
             return "success"
-        print(f"[TIMEOUT] 账号 [{name}] 10 分钟内未检测到成功信号。")
+        print(f"[TIMEOUT] 账号 [{name}] {wait_secs} 秒内未检测到成功信号，自动进入下一个账号。")
         return "pending"
     finally:
         print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。")
@@ -606,6 +646,8 @@ def main():
     ap.add_argument("--api", default="http://127.0.0.1:54345", help="比特本地 API 地址")
     ap.add_argument("--api-key", default="", help="比特 Local API 的 x-api-key Token（开了鉴权必填）")
     ap.add_argument("--delay", type=int, default=0, help="账号间隔秒数，默认 0 表示完成一个立刻开下一个")
+    ap.add_argument("--account-timeout", type=int, default=300,
+                    help="单个账号最长处理秒数，超时自动进入下一个；0 表示不限制")
     ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
@@ -700,8 +742,11 @@ def main():
                         print("[X] 登录态/配额/频率受限，停止后续账号，请先修复再重跑。")
                         break
                     continue
+            acct_deadline = (time.time() + args.account_timeout
+                             if args.account_timeout > 0 else None)
             result = process_account(pw, bb, name, bid,
-                                    acct["email"], acct["password"], acct["tfa"])
+                                     acct["email"], acct["password"], acct["tfa"],
+                                     deadline=acct_deadline)
             state["accounts"][name] = {
                 "status": result, "browser_id": bid,
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -709,8 +754,11 @@ def main():
             save_state(state)
             if i < len(accounts) - 1:
                 if not args.auto_next:
-                    print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。按 Enter 再新建/打开下一个窗口；关闭程序即停止。")
-                    input(">>> 继续下一个账号：")
+                    if args.account_timeout > 0:
+                        print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。按 Enter 再新建/打开下一个；{args.account_timeout}s 内未按则自动继续。")
+                    else:
+                        print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。按 Enter 再新建/打开下一个窗口；关闭程序即停止。")
+                    wait_enter(">>> 继续下一个账号：", args.account_timeout if args.account_timeout > 0 else None)
                 if args.delay > 0:
                     print(f"[*] 间隔 {args.delay}s ...")
                     time.sleep(args.delay)

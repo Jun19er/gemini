@@ -1,7 +1,13 @@
 python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv
 
-
-python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --auto-next
   全自动
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --auto-next
+
+
+
+每个两分钟超时时间
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --auto-next --account-timeout 120     
+
+
 
 https://console.cloud.google.com/
