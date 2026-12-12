@@ -46,9 +46,9 @@
       "updated_at": "2026-12-12 12:30:13"
     },
     "acc01": {
-      "status": "pending",
-      "browser_id": "8f85c021be4e42e79b1373cfe6e51580",
-      "updated_at": "2026-12-12 14:21:15"
+      "status": "success",
+      "browser_id": "c58eae203e5c4ee497acd0d6893b42fe",
+      "updated_at": "2026-12-12 15:35:43"
     }
   }
 }

@@ -11,3 +11,13 @@ python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bit
 
 
 https://console.cloud.google.com/
+
+
+账号6lr9qkaz 6lr9qkaz@
+
+
+# 不走代理，直连
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --no-proxy
+
+# 强制走代理
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --proxy

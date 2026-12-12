@@ -49,6 +49,7 @@ except ImportError:
 
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "verify_state.json"
+QR_URLS_FILE = BASE_DIR / "qr_urls.json"
 
 # 新建窗口时使用的代理
 PROXY_TYPE = "socks5"
@@ -121,9 +122,17 @@ VERIFY_BUTTON_SELECTORS = [
 
 # ---------- 比特本地 API ----------
 class BitBrowser:
-    def __init__(self, api_base: str, api_key: str = ""):
+    def __init__(self, api_base: str, api_key: str = "",
+                 proxy_type: str = PROXY_TYPE, proxy_host: str = PROXY_HOST,
+                 proxy_port: int = PROXY_PORT, proxy_user: str = PROXY_USER,
+                 proxy_pass: str = PROXY_PASS):
         self.base = api_base.rstrip("/")
         self.api_key = api_key
+        self.proxy_type = proxy_type
+        self.proxy_host = proxy_host
+        self.proxy_port = proxy_port
+        self.proxy_user = proxy_user
+        self.proxy_pass = proxy_pass
 
     def _post(self, path: str, body: dict | None = None) -> dict:
         headers = {}
@@ -163,24 +172,25 @@ class BitBrowser:
         except Exception as e:
             print(f"[!] 关闭窗口异常（可忽略）：{e}")
 
-    def create(self, name: str, proxy_type: str = "noproxy") -> str:
+    def create(self, name: str, proxy_type: str | None = None) -> str:
         """新建窗口，返回新窗口 id。
         7.1.5 起用 /browser/add，旧版回退 /browser/update。
         空指纹对象 {} 让比特随机生成指纹。失败抛异常，由调用方兜底。"""
+        ptype = proxy_type if proxy_type is not None else self.proxy_type
         body = {
             "name": name,
             "userName": name,
             "password": "",
             "proxyMethod": 2,
-            "proxyType": proxy_type,
+            "proxyType": ptype,
             "browserFingerPrint": {},
         }
-        if proxy_type != "noproxy":
+        if ptype != "noproxy":
             body.update({
-                "host": PROXY_HOST,
-                "port": PROXY_PORT,
-                "proxyUserName": PROXY_USER,
-                "proxyPassword": PROXY_PASS,
+                "host": self.proxy_host,
+                "port": self.proxy_port,
+                "proxyUserName": self.proxy_user,
+                "proxyPassword": self.proxy_pass,
             })
         last_err = None
         for endpoint in ("/browser/add", "/browser/update"):
@@ -396,6 +406,38 @@ def google_login(page, email: str, password: str, tfa_secret: str,
     return True
 
 
+def decode_qr_from_page(page, wait: int = 20) -> str:
+    """等待并解析当前窗口里的二维码，返回二维码编码的 URL。缺少依赖时返回空。"""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        print("[!] 未安装 opencv-python，跳过二维码解析；如需解析请 pip install opencv-python")
+        return ""
+    try:
+        from qr_capture import find_qr
+    except Exception as e:
+        print(f"[!] 加载二维码定位失败：{e}")
+        return ""
+
+    end = time.time() + wait
+    while time.time() < end:
+        loc = find_qr(page, None)
+        if loc:
+            try:
+                png = loc.screenshot()
+                arr = np.frombuffer(png, dtype=np.uint8)
+                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if img is not None:
+                    data, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+                    if data:
+                        return data
+            except Exception:
+                pass
+        time.sleep(1)
+    return ""
+
+
 def detect_challenge(page) -> str:
     try:
         body_text = page.inner_text("body", timeout=3000).lower()
@@ -496,6 +538,24 @@ def load_state() -> dict:
 
 def save_state(state: dict):
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_qr_urls() -> dict:
+    if QR_URLS_FILE.exists():
+        try:
+            return json.loads(QR_URLS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def save_qr_url(email: str, qr_url: str):
+    if not email:
+        return
+    data = load_qr_urls()
+    data[email] = qr_url
+    QR_URLS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[*] 已写入 {QR_URLS_FILE.name}：{email}")
 
 
 def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
@@ -603,6 +663,15 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
             print("[!] 5 秒内没自动点到 Verify，若弹窗已出现请手动点；脚本继续等待挑战 ...")
         time.sleep(2)
 
+        # 3.5 点完 Verify 后，若进入二维码页，直接解析出里面的地址
+        qr_wait = min(20, int(remaining(deadline) or 20))
+        qr_url = decode_qr_from_page(page, qr_wait)
+        if qr_url:
+            print(f"[*] 二维码地址：{qr_url}")
+            save_qr_url(email, qr_url)
+        else:
+            print("[!] 未解析到二维码地址（可能未进入二维码页或缺少 opencv-python）。")
+
         # 4. 识别挑战，暂停人工
         challenge = detect_challenge(page)
         hints = {
@@ -662,13 +731,28 @@ def main():
     ap.add_argument("--delay", type=int, default=0, help="账号间隔秒数，默认 0 表示完成一个立刻开下一个")
     ap.add_argument("--account-timeout", type=int, default=300,
                     help="单个账号最长处理秒数，超时自动进入下一个；0 表示不限制")
+    proxy_switch = ap.add_mutually_exclusive_group()
+    proxy_switch.add_argument("--proxy", dest="proxy_switch", action="store_const", const="on",
+                              help="强制使用代理（默认使用）")
+    proxy_switch.add_argument("--no-proxy", dest="proxy_switch", action="store_const", const="off",
+                              help="不使用代理，新建窗口直连")
     ap.add_argument("--proxy-type", default=PROXY_TYPE, choices=["noproxy", "http", "https", "socks5", "ssh"],
-                    help=f"自动新建窗口时用的代理类型，默认 {PROXY_TYPE}（{PROXY_HOST}:{PROXY_PORT}）")
+                    help=f"代理类型，默认 {PROXY_TYPE}")
+    ap.add_argument("--proxy-host", default=PROXY_HOST, help=f"代理主机，默认 {PROXY_HOST}")
+    ap.add_argument("--proxy-port", type=int, default=PROXY_PORT, help=f"代理端口，默认 {PROXY_PORT}")
+    ap.add_argument("--proxy-user", default=PROXY_USER, help="代理用户名")
+    ap.add_argument("--proxy-pass", default=PROXY_PASS, help="代理密码")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
     ap.add_argument("--auto-next", action="store_true", help="自动继续下一个账号，不等待按 Enter")
     ap.add_argument("--skip-success", action="store_true", help="跳过 verify_state.json 中已 success 的账号；默认不跳过，严格按 CSV 全部执行")
     ap.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
+
+    resolved_proxy_type = args.proxy_type
+    if args.proxy_switch == "off":
+        resolved_proxy_type = "noproxy"
+    elif args.proxy_switch == "on" and resolved_proxy_type == "noproxy":
+        resolved_proxy_type = PROXY_TYPE
 
     # 没传 --api-key 时，自动读同目录 api_key.txt
     # 内置兜底 key：文件被 BOM/空格/换行污染或读不到时直接用，避免反复手改文件
@@ -683,15 +767,22 @@ def main():
         if len(args.api_key) != 32:
             args.api_key = FALLBACK_API_KEY
 
-    bb = BitBrowser(args.api, args.api_key)
+    bb = BitBrowser(args.api, args.api_key,
+                    proxy_type=resolved_proxy_type,
+                    proxy_host=args.proxy_host,
+                    proxy_port=args.proxy_port,
+                    proxy_user=args.proxy_user,
+                    proxy_pass=args.proxy_pass)
     if args.api_key:
         k = args.api_key
         print(f"[*] 使用 x-api-key：{k[:4]}...{k[-4:]}（长度 {len(k)}）")
     if not bb.health():
         print("[X] 连不上比特本地服务，请确认客户端已启动、端口正确。")
         sys_exit(1)
-    if args.proxy_type != "noproxy":
-        print(f"[*] 新建窗口代理：{args.proxy_type} {PROXY_HOST}:{PROXY_PORT}")
+    if resolved_proxy_type != "noproxy":
+        print(f"[*] 新建窗口代理：{resolved_proxy_type} {args.proxy_host}:{args.proxy_port} 用户 {args.proxy_user}")
+    else:
+        print("[*] 新建窗口代理：关闭（直连）")
 
     if args.list:
         rows = bb.list_by_name("")
@@ -703,7 +794,7 @@ def main():
 
     accounts = []
     if args.csv:
-        with open(args.csv, encoding="utf-8") as f:
+        with open(args.csv, encoding="utf-8-sig") as f:
             for row in csv.DictReader(f):
                 accounts.append({
                     "name": row["name"].strip(),
@@ -744,7 +835,7 @@ def main():
             if not bid:
                 print(f"[*] [{name}] 未指定窗口，自动新建 ...")
                 try:
-                    bid = create_with_retry(bb, name, args.proxy_type)
+                    bid = create_with_retry(bb, name, resolved_proxy_type)
                     acct["browser_id"] = bid
                 except Exception as e:
                     print(f"[X] [{name}] 自动建窗口失败：{e}")
