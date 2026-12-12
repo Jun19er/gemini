@@ -50,6 +50,13 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "verify_state.json"
 
+# 新建窗口时使用的代理
+PROXY_TYPE = "socks5"
+PROXY_HOST = "104.206.247.185"
+PROXY_PORT = 443
+PROXY_USER = "XHhWRFpfuJVP"
+PROXY_PASS = "z4dMxnDGJW"
+
 
 def remaining(deadline: float | None) -> float | None:
     if deadline is None:
@@ -168,6 +175,13 @@ class BitBrowser:
             "proxyType": proxy_type,
             "browserFingerPrint": {},
         }
+        if proxy_type != "noproxy":
+            body.update({
+                "host": PROXY_HOST,
+                "port": PROXY_PORT,
+                "proxyUserName": PROXY_USER,
+                "proxyPassword": PROXY_PASS,
+            })
         last_err = None
         for endpoint in ("/browser/add", "/browser/update"):
             try:
@@ -648,8 +662,8 @@ def main():
     ap.add_argument("--delay", type=int, default=0, help="账号间隔秒数，默认 0 表示完成一个立刻开下一个")
     ap.add_argument("--account-timeout", type=int, default=300,
                     help="单个账号最长处理秒数，超时自动进入下一个；0 表示不限制")
-    ap.add_argument("--proxy-type", default="noproxy", choices=["noproxy", "http", "https", "socks5", "ssh"],
-                    help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
+    ap.add_argument("--proxy-type", default=PROXY_TYPE, choices=["noproxy", "http", "https", "socks5", "ssh"],
+                    help=f"自动新建窗口时用的代理类型，默认 {PROXY_TYPE}（{PROXY_HOST}:{PROXY_PORT}）")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
     ap.add_argument("--auto-next", action="store_true", help="自动继续下一个账号，不等待按 Enter")
     ap.add_argument("--skip-success", action="store_true", help="跳过 verify_state.json 中已 success 的账号；默认不跳过，严格按 CSV 全部执行")
@@ -676,6 +690,8 @@ def main():
     if not bb.health():
         print("[X] 连不上比特本地服务，请确认客户端已启动、端口正确。")
         sys_exit(1)
+    if args.proxy_type != "noproxy":
+        print(f"[*] 新建窗口代理：{args.proxy_type} {PROXY_HOST}:{PROXY_PORT}")
 
     if args.list:
         rows = bb.list_by_name("")

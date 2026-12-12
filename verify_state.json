@@ -2,23 +2,23 @@
   "accounts": {
     "acc02": {
       "status": "success",
-      "browser_id": "9e67e467f3154e0db058ff4da3809e95",
-      "updated_at": "2026-12-12 12:47:25"
+      "browser_id": "ba35b79833f542ae9017059ed409fb81",
+      "updated_at": "2026-12-12 14:22:57"
     },
     "acc03": {
       "status": "success",
-      "browser_id": "a363fd41b4b44247945f8e8609ad1300",
-      "updated_at": "2026-12-12 12:49:04"
+      "browser_id": "42332c690c8c4894b2b397b6b93e02ce",
+      "updated_at": "2026-12-12 14:24:42"
     },
     "acc04": {
       "status": "success",
-      "browser_id": "3901f293a1bf42839ad2bde31d14d357",
-      "updated_at": "2026-12-12 12:50:26"
+      "browser_id": "93f00129e4c042fba8324d34bc9b3a0a",
+      "updated_at": "2026-12-12 14:26:21"
     },
     "acc05": {
       "status": "success",
-      "browser_id": "26021004616b45268b620218edfe7480",
-      "updated_at": "2026-12-12 12:51:55"
+      "browser_id": "fecf35c30d654504be4584d226058343",
+      "updated_at": "2026-12-12 14:14:09"
     },
     "acc06": {
       "status": "pending",
@@ -46,9 +46,9 @@
       "updated_at": "2026-12-12 12:30:13"
     },
     "acc01": {
-      "status": "success",
-      "browser_id": "58de74f9491f45d9ac73a754f7533e62",
-      "updated_at": "2026-12-12 12:46:06"
+      "status": "pending",
+      "browser_id": "8f85c021be4e42e79b1373cfe6e51580",
+      "updated_at": "2026-12-12 14:21:15"
     }
   }
 }
