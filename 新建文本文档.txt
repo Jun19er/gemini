@@ -1,1 +1,7 @@
-python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --delay 60
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv
+
+
+python e:/h5/aws/gemini/bitbrowser_verify.py --csv e:/h5/aws/gemini/accounts_bitbrowser.csv --auto-next
+  全自动
+
+https://console.cloud.google.com/

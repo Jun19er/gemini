@@ -582,6 +582,22 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
         print(f"[*] 账号 [{name}] 处理完成，窗口保持打开。")
 
 
+def create_with_retry(bb, name: str, proxy_type: str, retries: int = 3) -> str:
+    last = None
+    for i in range(retries):
+        try:
+            return bb.create(name, proxy_type=proxy_type)
+        except Exception as e:
+            last = e
+            if "请求频繁" in str(e) and i < retries - 1:
+                wait = 5 * (i + 1)
+                print(f"[!] 建窗请求频繁，{wait}s 后重试（{i + 1}/{retries}）...")
+                time.sleep(wait)
+                continue
+            raise
+    raise last
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="账号 CSV，列：name,browser_id,email,password,tfa；browser_id 留空则自动新建窗口")
@@ -594,6 +610,8 @@ def main():
                     help="自动新建窗口时用的代理类型，默认 noproxy 裸连")
     ap.add_argument("--list", action="store_true", help="只列出所有窗口 id 和名称，不跑验证")
     ap.add_argument("--auto-next", action="store_true", help="自动继续下一个账号，不等待按 Enter")
+    ap.add_argument("--skip-success", action="store_true", help="跳过 verify_state.json 中已 success 的账号；默认不跳过，严格按 CSV 全部执行")
+    ap.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     # 没传 --api-key 时，自动读同目录 api_key.txt
@@ -653,10 +671,14 @@ def main():
                          "email": "", "password": "", "tfa": ""})
 
     state = load_state()
+    print("[*] 本次账号顺序（严格按 CSV 行序）：")
+    for idx, acct in enumerate(accounts, 1):
+        print(f"    {idx}. {acct['name']}  {acct['email']}")
+
     with sync_playwright() as pw:
         for i, acct in enumerate(accounts):
             name = acct["name"]
-            if state["accounts"].get(name, {}).get("status") == "success":
+            if args.skip_success and state["accounts"].get(name, {}).get("status") == "success":
                 print(f"[skip] {name} 已成功，跳过。")
                 continue
             # browser_id 留空 → 自动新建一个干净窗口
@@ -664,7 +686,7 @@ def main():
             if not bid:
                 print(f"[*] [{name}] 未指定窗口，自动新建 ...")
                 try:
-                    bid = bb.create(name, proxy_type=args.proxy_type)
+                    bid = create_with_retry(bb, name, args.proxy_type)
                     acct["browser_id"] = bid
                 except Exception as e:
                     print(f"[X] [{name}] 自动建窗口失败：{e}")
