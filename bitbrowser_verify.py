@@ -37,6 +37,7 @@ import hmac
 import json
 import struct
 import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -49,7 +50,8 @@ except ImportError:
 
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "verify_state.json"
-QR_URLS_FILE = BASE_DIR / "qr_urls.json"
+LOG_DIR = BASE_DIR / "log"
+QR_RESULT_FILE: Path | None = None
 
 # 新建窗口时使用的代理
 PROXY_TYPE = "socks5"
@@ -406,6 +408,87 @@ def google_login(page, email: str, password: str, tfa_secret: str,
     return True
 
 
+def find_qr_page(context):
+    """找到 Google 二维码挑战页。"""
+    for p in context.pages:
+        try:
+            if "challenge/iap/qrcode" in p.url:
+                return p
+        except Exception:
+            continue
+    return None
+
+
+def decode_qr_png(png: bytes) -> str:
+    """解码二维码图片字节，返回 Google 验证链接。"""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return ""
+    arr = np.frombuffer(png, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        return ""
+    try:
+        import zxingcpp
+        for result in zxingcpp.read_barcodes(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)):
+            text = result.text or ""
+            if text and ("devicephoneverification" in text
+                         or "accounts.google.com" in text):
+                return text
+    except Exception:
+        pass
+    detector = cv2.QRCodeDetector()
+    for scale in (1, 2, 3):
+        scaled = cv2.resize(img, None, fx=scale, fy=scale,
+                            interpolation=cv2.INTER_CUBIC) if scale != 1 else img
+        gray = cv2.cvtColor(scaled, cv2.COLOR_BGR2GRAY)
+        for candidate in (scaled, gray):
+            try:
+                data, _, _ = detector.detectAndDecode(candidate)
+                if data and ("devicephoneverification" in data
+                             or "accounts.google.com" in data):
+                    return data
+                data_list, _, _ = detector.detectAndDecodeMulti(candidate)
+                for item in data_list or []:
+                    if item and ("devicephoneverification" in item
+                                 or "accounts.google.com" in item):
+                        return item
+            except Exception:
+                continue
+    return ""
+
+
+def decode_qr_src(src: str) -> str:
+    """直接解码 data URL 图片，避免截图缩放/裁切导致识别失败。"""
+    if not src.startswith("data:image"):
+        return ""
+    try:
+        header, payload = src.split(",", 1)
+        if ";base64" not in header:
+            return ""
+        return decode_qr_png(base64.b64decode(payload))
+    except Exception:
+        return ""
+
+
+def fast_decode_qr_image(page) -> str:
+    """快速检查页面上所有 data URL 图片，不依赖页面 URL 是否已切换。"""
+    for frame in page.frames:
+        try:
+            srcs = frame.evaluate(
+                """() => Array.from(document.querySelectorAll('img[src^="data:image"]')).map(e => e.src)"""
+            )
+        except Exception:
+            continue
+        for src in srcs or []:
+            data = decode_qr_src(src)
+            if data:
+                return data
+    return ""
+
+
 def decode_qr_from_page(page, wait: int = 20) -> str:
     """等待并解析当前窗口里的二维码，返回二维码编码的 URL。缺少依赖时返回空。"""
     try:
@@ -414,26 +497,70 @@ def decode_qr_from_page(page, wait: int = 20) -> str:
     except ImportError:
         print("[!] 未安装 opencv-python，跳过二维码解析；如需解析请 pip install opencv-python")
         return ""
+
+    selectors = [
+        'img[src^="data:image/png;base64,"]',
+        'img[src^="data:image"]',
+        'img[src*="qr" i]',
+        'img[alt*="QR" i]',
+        'canvas',
+        'svg[role="img"]',
+        '.qrcode',
+        '.qr-code',
+        '[class*="qrcode" i]',
+        '[data-test-id*="qr" i]',
+        '[aria-label*="QR" i]',
+        'img',
+    ]
     try:
-        from qr_capture import find_qr
-    except Exception as e:
-        print(f"[!] 加载二维码定位失败：{e}")
-        return ""
+        from qr_capture import QR_SELECTORS
+        selectors = QR_SELECTORS + [s for s in selectors if s not in QR_SELECTORS]
+    except Exception:
+        pass
 
     end = time.time() + wait
     while time.time() < end:
-        loc = find_qr(page, None)
-        if loc:
-            try:
-                png = loc.screenshot()
-                arr = np.frombuffer(png, dtype=np.uint8)
-                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                if img is not None:
-                    data, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+        pages = [page] + [p for p in page.context.pages if p is not page]
+        for p in pages:
+            for frame in p.frames:
+                try:
+                    srcs = frame.evaluate(
+                        """() => Array.from(document.querySelectorAll('img[src^="data:image"]')).map(e => e.src)"""
+                    )
+                    for src in srcs:
+                        data = decode_qr_src(src)
+                        if data:
+                            return data
+                except Exception:
+                    continue
+        for p in pages:
+            for frame in p.frames:
+                for sel in selectors:
+                    try:
+                        locs = frame.locator(sel)
+                        n = min(locs.count(), 20)
+                        for i in range(n):
+                            loc = locs.nth(i)
+                            if not loc.is_visible():
+                                continue
+                            src = ""
+                            try:
+                                src = loc.get_attribute("src") or ""
+                            except Exception:
+                                pass
+                            data = decode_qr_src(src)
+                            if not data:
+                                data = decode_qr_png(loc.screenshot())
+                            if data:
+                                return data
+                    except Exception:
+                        continue
+                try:
+                    data = decode_qr_png(frame.locator("body").first.screenshot())
                     if data:
                         return data
-            except Exception:
-                pass
+                except Exception:
+                    continue
         time.sleep(1)
     return ""
 
@@ -540,22 +667,41 @@ def save_state(state: dict):
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def create_qr_result_file() -> Path:
+    global QR_RESULT_FILE
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    name = f"qr_result_{stamp}_{uuid.uuid4().hex[:8]}.json"
+    path = LOG_DIR / name
+    path.write_text("{}", encoding="utf-8")
+    QR_RESULT_FILE = path
+    print(f"[*] 本次二维码结果文件：{path}")
+    return path
+
+
+def get_qr_result_file() -> Path:
+    if QR_RESULT_FILE is None:
+        return create_qr_result_file()
+    return QR_RESULT_FILE
+
+
 def load_qr_urls() -> dict:
-    if QR_URLS_FILE.exists():
-        try:
-            return json.loads(QR_URLS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    path = get_qr_result_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def save_qr_url(email: str, qr_url: str):
     if not email:
         return
+    path = get_qr_result_file()
     data = load_qr_urls()
     data[email] = qr_url
-    QR_URLS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[*] 已写入 {QR_URLS_FILE.name}：{email}")
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[*] 已写入 {path.name}：{email}")
 
 
 def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
@@ -634,9 +780,9 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
             wait_enter(">>> 已手动打开 Cloud Shell 后按 Enter：", remaining(deadline))
         time.sleep(3)
 
-        print("[*] 点击 Cloud Shell 弹窗的 Continue ...")
+        print("[*] 点击 Cloud Shell 弹窗的 Continue（最多 10 秒）...")
         continue_clicked = False
-        for i in range(20):
+        for i in range(10):
             if click_continue(page):
                 continue_clicked = True
                 break
@@ -648,7 +794,7 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
                     pass
             time.sleep(1)
         if not continue_clicked:
-            print("[!] 20 秒内没自动点到 Continue，若弹窗已出现请手动点；脚本继续等 Verify ...")
+            print("[!] 10 秒内没自动点到 Continue，若弹窗已出现请手动点；脚本继续等 Verify ...")
         time.sleep(3)
 
         # 3. 点 Verify
@@ -661,16 +807,44 @@ def process_account(pw, bb: BitBrowser, name: str, browser_id: str,
             time.sleep(1)
         if not verify_clicked:
             print("[!] 5 秒内没自动点到 Verify，若弹窗已出现请手动点；脚本继续等待挑战 ...")
-        time.sleep(2)
 
-        # 3.5 点完 Verify 后，若进入二维码页，直接解析出里面的地址
-        qr_wait = min(20, int(remaining(deadline) or 20))
-        qr_url = decode_qr_from_page(page, qr_wait)
-        if qr_url:
-            print(f"[*] 二维码地址：{qr_url}")
-            save_qr_url(email, qr_url)
-        else:
-            print("[!] 未解析到二维码地址（可能未进入二维码页或缺少 opencv-python）。")
+        # 3.5 点完 Verify 后，等 challenge/iap/qrcode 页面出现，再立刻解析
+        save_qr_url(email, "")
+        qr_url = ""
+        qr_left = remaining(deadline)
+        qr_budget = 20 if qr_left is None else min(20, qr_left)
+        qr_deadline = time.time() + max(0, qr_budget)
+        print(f"[*] 等待二维码页面打开（最多 {int(qr_budget)} 秒）...")
+        qr_attempts = 0
+        while time.time() < qr_deadline and qr_attempts < 2 and not qr_url:
+            qr_started = time.time()
+            for p in page.context.pages:
+                qr_url = fast_decode_qr_image(p)
+                if qr_url:
+                    break
+            if qr_url:
+                print(f"[*] 二维码地址（耗时 {time.time() - qr_started:.1f} 秒）：{qr_url}")
+                save_qr_url(email, qr_url)
+                break
+            qr_page = find_qr_page(page.context)
+            if qr_page is None:
+                time.sleep(0.2)
+                continue
+            qr_attempts += 1
+            left = qr_deadline - time.time()
+            qr_wait = min(3, int(left)) or 1
+            print(f"[*] 已进入二维码页面，开始解析（第 {qr_attempts}/2 次，最多 {qr_wait} 秒）...")
+            qr_url = decode_qr_from_page(qr_page, qr_wait)
+            qr_elapsed = time.time() - qr_started
+            if qr_url:
+                print(f"[*] 二维码地址（耗时 {qr_elapsed:.1f} 秒）：{qr_url}")
+                save_qr_url(email, qr_url)
+                break
+            print(f"[!] 第 {qr_attempts}/2 次未解析到二维码地址（耗时 {qr_elapsed:.1f} 秒）。")
+            time.sleep(0.2)
+        if not qr_url:
+            print(f"[X] {int(qr_budget)} 秒内未发现二维码页面或二维码图片，进入下一个窗口。")
+            return "qr_failed"
 
         # 4. 识别挑战，暂停人工
         challenge = detect_challenge(page)
@@ -849,6 +1023,8 @@ def main():
                         print("[X] 登录态/配额/频率受限，停止后续账号，请先修复再重跑。")
                         break
                     continue
+            if acct["email"]:
+                save_qr_url(acct["email"], "")
             acct_deadline = (time.time() + args.account_timeout
                              if args.account_timeout > 0 else None)
             result = process_account(pw, bb, name, bid,
@@ -859,6 +1035,9 @@ def main():
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
             save_state(state)
+            if result == "qr_failed":
+                print(f"[!] 账号 [{name}] 二维码解析失败 2 次，自动打开下一个窗口。")
+                continue
             if i < len(accounts) - 1:
                 if not args.auto_next:
                     if args.account_timeout > 0:
@@ -879,5 +1058,6 @@ def sys_exit(code: int):
 
 
 if __name__ == "__main__":
+    create_qr_result_file()
     main()
 #（注：内容由AI生成）
